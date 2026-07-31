@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: gofmt is clean
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; echo 'run gofmt -w .'; exit 1; }
+      - run: go vet ./...
+      # Drives the shipped channel crypto over the frozen cross-language fixture
+      # in testdata/channel_v1.json (the same bytes the Python and browser
+      # implementations validate against).
+      - run: go test ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        include:
+          - { goos: linux,  goarch: amd64 }
+          - { goos: linux,  goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # Pure Go, CGO disabled: every target cross-compiles from this one Linux
+      # runner. -trimpath drops local paths for a reproducible binary.
+      - name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          out="autonet-read-${GOOS}-${GOARCH}"
+          go build -trimpath -ldflags "-s -w" -o "$out" ./cmd/autonet-read
+          sha256sum "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autonet-read-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: autonet-read-${{ matrix.goos }}-${{ matrix.goarch }}
